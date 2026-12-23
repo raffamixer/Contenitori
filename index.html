@@ -160,6 +160,7 @@ nav a[aria-current]{background:#fff;color:#1f4fd1}
 
 <style>
 .chk{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin-top:14px}.chk input{width:auto;min-height:auto}
+.sheethead{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:18px 0 4px;padding:12px 14px;border-radius:14px;background:var(--ink);color:var(--bg)}.sheethead span{font-size:14px;opacity:.8}
 .sheets{display:grid;gap:8px;margin-top:10px}.sheet{display:flex;gap:12px;align-items:flex-start;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;color:var(--ink);font-size:15px;background:var(--bg)}.sheet input{width:auto;min-height:auto;margin-top:4px}
 .ph img{display:block;width:100%;max-height:340px;object-fit:cover;border-radius:12px;margin-bottom:14px;background:var(--bg)}
 .layouts{display:grid;gap:8px;margin-top:6px}
@@ -306,7 +307,7 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhe
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 {
-/* Contenitori v8 — versione indipendente: dati nel Dropbox dell'utente */
+/* Contenitori v9 — versione indipendente: dati nel Dropbox dell'utente */
 const APP_KEY_DEFAULT = "";                 // si può scrivere qui l'app key di Dropbox; altrimenti si chiede al primo avvio
 const BASE = location.origin + location.pathname.replace(/index\.html$/, "");
 const DATA_PATH = "/data.json";
@@ -523,12 +524,37 @@ function renderHome() {
     $("list").innerHTML = `<div class="empty">${all.length ? "Nessun contenitore qui." : "Ancora nessun contenitore. Vai su <b>Etichette</b> per stampare i primi QR, poi scansionali quando li riempi."}</div>`;
     return;
   }
+  if (filter === "Vuoti") {
+    const mode = lsGet("vsort") || "foglio";
+    const bar = `<div class="filters">${[["foglio","In ordine di foglio"],["codice","In ordine alfabetico"]].map(([k,t]) => `<button type="button" class="chip" data-vs="${k}" aria-pressed="${k===mode}">${t}</button>`).join("")}</div>`;
+    const card = (i, pos) => `<a class="item" href="#c-${esc(i.id)}" style="border-left-color:var(--line)"><h3>${esc(i.id)}</h3><span class="where">${pos ? esc(pos) : ""}${i.lastContent ? (pos ? " · " : "") + "prima: " + esc(i.lastContent) : (pos ? "" : "mai usato")}</span><span class="due"><small>libero</small></span></a>`;
+    if (mode === "codice") { $("list").innerHTML = bar + rows.sort((a,b) => a.id.localeCompare(b.id)).map(i => card(i)).join(""); return; }
+    const show = new Set(rows.map(i => i.id)), lay = LAYOUTS.find(l => l.id === (document.querySelector('input[name=lay]:checked')?.value)) || LAYOUTS[0];
+    $("list").innerHTML = bar + sheets().map(r => {
+      const its = r.all.map((id, k) => [items()[id], k]).filter(([i]) => i && show.has(i.id));
+      if (!its.length) return "";
+      return `<div class="sheethead"><div><b>Foglio del ${esc(fstamp(r.t))}${r.page > 1 ? " · pagina " + esc(r.page) : ""}</b><br><span>da ${esc(r.first)} a ${esc(r.last)} · ${its.length} vuoti, ${r.free.length} mai usati</span></div>
+        ${r.free.length ? `<button type="button" class="dan" data-delsheet="${esc(r.key)}">Elimina i ${r.free.length} mai usati</button>` : ""}</div>`
+        + its.map(([i, k]) => card(i, `posizione ${k+1} · riga ${Math.floor(k / lay.cols) + 1}, colonna ${k % lay.cols + 1}`)).join("");
+    }).join("");
+    return;
+  }
   $("list").innerHTML = rows.map(i => i.status === "pieno"
     ? `<a class="item ${state(i)}" href="#c-${esc(i.id)}"><h3>${esc(i.content)}</h3><span class="where">${where(i)} · ${esc(i.id)}</span><span class="due">${fdate(i.expiry)}<small>${dueText(i)}</small></span></a>`
     : `<a class="item" href="#c-${esc(i.id)}" style="border-left-color:var(--line)"><h3>Vuoto</h3><span class="where">${esc(i.id)}${i.lastContent ? " · prima: " + esc(i.lastContent) : ""}</span><span class="due"><small>libero</small></span></a>`
   ).join("");
 }
 $("filters").addEventListener("click", e => { const f = e.target.dataset.f; if (f) { filter = f; renderHome(); } });
+$("list").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.vs) { lsSet("vsort", b.dataset.vs); renderHome(); return; }
+  if (b.dataset.delsheet) {
+    const r = sheets().find(x => x.key === b.dataset.delsheet); if (!r) return;
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = `Tocca ancora: elimino ${r.free.length} codici`; return; }
+    b.disabled = true; b.textContent = "Elimino…";
+    try { await deleteCodes(r.free); } catch (err) { alertMsg("Non sono riuscito a eliminarli: " + (err?.message || err)); renderHome(); }
+  }
+});
 $("q").addEventListener("input", renderHome);
 
 /* ---------- contenitore ---------- */
@@ -609,7 +635,7 @@ function sheets() {
     g.list.forEach((it, i) => { const p = it.page || (Math.floor(i / 48) + 1); (pages[p] = pages[p] || []).push(it); });
     for (const p of Object.keys(pages).sort((a,b) => a - b)) {
       const l = pages[p], free = l.filter(unused);
-      rows.push({key:g.t + "-" + p, t:g.t, page:p, first:l[0].id, last:l[l.length-1].id, total:l.length, free:free.map(x => x.id)});
+      rows.push({key:g.t + "-" + p, t:g.t, page:p, first:l[0].id, last:l[l.length-1].id, total:l.length, free:free.map(x => x.id), all:l.map(x => x.id)});
     }
   }
   return rows;
