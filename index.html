@@ -160,6 +160,8 @@ nav a[aria-current]{background:#fff;color:#1f4fd1}
 
 <style>
 .chk{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin-top:14px}.chk input{width:auto;min-height:auto}
+.sheets{display:grid;gap:8px;margin-top:10px}.sheet{display:flex;gap:12px;align-items:flex-start;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;color:var(--ink);font-size:15px;background:var(--bg)}.sheet input{width:auto;min-height:auto;margin-top:4px}
+.ph img{display:block;width:100%;max-height:340px;object-fit:cover;border-radius:12px;margin-bottom:14px;background:var(--bg)}
 .layouts{display:grid;gap:8px;margin-top:6px}
 .layouts label{display:flex;gap:10px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;color:var(--ink);font-size:15px;background:var(--bg)}
 .layouts input{width:auto;min-height:auto}
@@ -178,9 +180,17 @@ nav a[aria-current]{background:#fff;color:#1f4fd1}
    <label class="chk"><input type="checkbox" id="lab-outline"> Disegna i contorni delle etichette (prova su carta normale)</label>
    <div class="actions">
     <button id="lab-go">Genera PDF</button>
+    <button type="button" class="sec" id="lab-test">Stampa di prova</button>
     <button type="button" class="sec" id="lab-reprint">Ristampa i codici mai usati</button>
    </div>
    <p class="note" id="lab-msg"></p>
+  </div>
+  <div class="box">
+   <h3 style="font-size:18px">Fogli di codici mai usati</h3>
+   <p class="note">Ogni riga è un foglio che hai generato, con il primo codice (in alto a sinistra) e l'ultimo. Spunta quelli che non hai stampato o che hai buttato: vengono eliminati solo i codici mai usati, quelli già riempiti almeno una volta restano.</p>
+   <div id="sh-list" class="sheets"></div>
+   <div class="actions"><button type="button" class="dan" id="sh-del">Elimina i fogli selezionati</button></div>
+   <p class="note" id="sh-msg"></p>
   </div>
   <div class="box">
    <h3 style="font-size:18px">Taratura stampante</h3>
@@ -296,7 +306,7 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhe
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 {
-/* Contenitori v7 — versione indipendente: dati nel Dropbox dell'utente */
+/* Contenitori v8 — versione indipendente: dati nel Dropbox dell'utente */
 const APP_KEY_DEFAULT = "";                 // si può scrivere qui l'app key di Dropbox; altrimenti si chiede al primo avvio
 const BASE = location.origin + location.pathname.replace(/index\.html$/, "");
 const DATA_PATH = "/data.json";
@@ -457,7 +467,7 @@ function alertMsg(t) { status(t); setTimeout(() => { if ($("status").textContent
 const state = it => { if (!it || it.status !== "pieno" || !it.expiry) return ""; const d = daysLeft(it.expiry); return d < 0 ? "scaduto" : d <= lead() ? "presto" : "ok"; };
 const dueText = it => { const d = daysLeft(it.expiry); return d < 0 ? `scaduto da ${-d} ${-d===1?"giorno":"giorni"}` : d === 0 ? "scade oggi" : d === 1 ? "scade domani" : `tra ${d} giorni`; };
 const where = it => esc(it.location || "") + (it.shelf ? " · " + esc(it.shelf) : "");
-function renderAll() { renderHome(); renderCont(); if (!$("v-impostazioni").hidden) renderSettings(); }
+function renderAll() { renderHome(); renderCont(); if (!$("v-impostazioni").hidden) renderSettings(); if (!$("v-etichette").hidden) renderSheets(); }
 
 const LAYOUTS = [
   {id:"a48", name:"48 per foglio, 45,7 × 21,2 mm (4 × 12, es. Avery L6009)", cols:4, rows:12, w:45.7, h:21.2, left:9.7, top:21.4, gx:2.6, gy:0},
@@ -487,6 +497,7 @@ function route() {
   if (m && auth) { const id = m[1].toUpperCase(); if (cur !== id) { cur = id; editing = false; $("c-cal").hidden = true; $("fill").dataset.for = ""; } renderCont(); }
   else cur = null;
   if (v === "impostazioni") renderSettings();
+  if (v === "etichette") renderSheets();
   if (v === "home") renderHome();
   if (v !== "cont") window.scrollTo(0,0);
 }
@@ -536,6 +547,93 @@ function fillShelf(sel) {
 }
 $("f-loc").addEventListener("change", () => fillShelf());
 
+/* ---------- foto del contenitore (file in /foto su Dropbox) ---------- */
+const keep = o => { const k = {}; if (o) for (const f of ["photo","batch","page"]) if (o[f] != null) k[f] = o[f]; return k; };
+const linkCache = {};
+const photoBlock = it => it && it.photo ? '<div class="ph"><img id="c-img" alt="Foto del contenitore"></div>' : "";
+const photoButtons = it => `<label class="btn sec photo">${it && it.photo ? "Cambia foto" : "Aggiungi foto"}<input type="file" id="a-photo" accept="image/*" aria-label="Foto del contenitore"></label>`
+  + (it && it.photo ? '<button type="button" class="sec" id="a-photo-del">Togli foto</button>' : "");
+async function photoURL(ph) {
+  const key = ph.path + "@" + ph.rev, hit = linkCache[key];
+  if (hit && hit.until > Date.now()) return hit.url;
+  const r = await dbx("rpc", "files/get_temporary_link", {path:ph.path});
+  linkCache[key] = {url:r.link, until:Date.now() + 3*3600e3};
+  return r.link;
+}
+async function loadPhoto(it) {
+  const img = $("c-img"); if (!img || !it || !it.photo) return;
+  try { const u = await photoURL(it.photo); if ($("c-img") === img) img.src = u; }
+  catch (e) { const p = img.parentNode; if (p) p.textContent = "Foto non disponibile: " + (e.message || e); }
+}
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width*k); c.height = Math.round(bmp.height*k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("conversione non riuscita")), "image/jpeg", 0.82));
+}
+$("c-info").addEventListener("change", async e => {
+  if (e.target.id !== "a-photo") return;
+  const f = e.target.files[0]; if (!f) return;
+  const c = cur, lbl = e.target.parentNode;
+  lbl.firstChild.textContent = "Carico la foto…";
+  try {
+    const blob = await shrink(f), path = "/foto/" + c + ".jpg";
+    const res = await dbx("upload", "files/upload", {path, mode:{".tag":"overwrite"}, autorename:false, mute:true}, blob);
+    await commit(d => {
+      if (!d.containers[c]) d.containers[c] = {id:c, status:"vuoto", createdAt:Date.now()};
+      d.containers[c].photo = {path, rev:res.rev};
+    });
+    renderCont(); renderHome();
+  } catch (err) { alertMsg("Foto non salvata: " + (err?.message || err)); renderCont(); }
+});
+
+/* ---------- eliminare codici mai usati ---------- */
+const unused = it => it && it.status !== "pieno" && !it.lastContent;
+async function deleteCodes(ids) {
+  const set = new Set(ids), photos = [];
+  await commit(d => { for (const id of set) { const it = d.containers[id]; if (unused(it)) { if (it.photo) photos.push(it.photo.path); delete d.containers[id]; } } });
+  for (const p of photos) await dbx("rpc", "files/delete_v2", {path:p}).catch(() => {});
+  renderAll();
+}
+function sheets() {
+  const out = []; let prev = null;
+  for (const it of Object.values(items())) {
+    const b = it.batch || it.createdAt || 0;
+    if (!prev || (it.batch ? it.batch !== prev.batch : Math.abs(b - prev.t) > 3000)) { prev = {batch:it.batch, t:b, list:[]}; out.push(prev); }
+    prev.list.push(it);
+  }
+  const rows = [];
+  for (const g of out) {
+    const pages = {};
+    g.list.forEach((it, i) => { const p = it.page || (Math.floor(i / 48) + 1); (pages[p] = pages[p] || []).push(it); });
+    for (const p of Object.keys(pages).sort((a,b) => a - b)) {
+      const l = pages[p], free = l.filter(unused);
+      rows.push({key:g.t + "-" + p, t:g.t, page:p, first:l[0].id, last:l[l.length-1].id, total:l.length, free:free.map(x => x.id)});
+    }
+  }
+  return rows;
+}
+function renderSheets() {
+  const rows = sheets().filter(r => r.free.length);
+  if (!rows.length) { $("sh-list").innerHTML = '<p class="note">Non ci sono codici mai usati.</p>'; $("sh-del").hidden = true; return; }
+  $("sh-del").hidden = false;
+  const sel = new Set([...document.querySelectorAll("#sh-list input:checked")].map(x => x.value));
+  $("sh-list").innerHTML = rows.map(r => `<label class="sheet"><input type="checkbox" value="${esc(r.key)}" ${sel.has(r.key) ? "checked" : ""}>
+    <span><b>${esc(fstamp(r.t))}</b>${r.page > 1 ? " · pagina " + esc(r.page) : ""}<br>
+    da <code>${esc(r.first)}</code> a <code>${esc(r.last)}</code> · ${r.free.length === r.total ? r.total + " codici, tutti mai usati" : r.free.length + " mai usati su " + r.total}</span></label>`).join("");
+}
+$("sh-del").addEventListener("click", async e => {
+  const keys = new Set([...document.querySelectorAll("#sh-list input:checked")].map(x => x.value));
+  if (!keys.size) { $("sh-msg").textContent = "Spunta prima i fogli da eliminare."; return; }
+  const ids = sheets().filter(r => keys.has(r.key)).flatMap(r => r.free);
+  if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = `Tocca ancora: elimino ${ids.length} codici`; return; }
+  e.target.disabled = true;
+  try { await deleteCodes(ids); $("sh-msg").textContent = `Eliminati ${ids.length} codici mai usati.`; }
+  catch (err) { $("sh-msg").textContent = "Errore: " + (err?.message || err); }
+  finally { e.target.disabled = false; e.target.dataset.sure = ""; e.target.textContent = "Elimina i fogli selezionati"; renderSheets(); }
+});
+
 function renderCont() {
   if (!cur) return;
   const it = items()[cur];
@@ -544,7 +642,7 @@ function renderCont() {
   if (!loaded) { info.innerHTML = `<p class="cid">${esc(cur)}</p><p>Carico…</p>`; $("fill").hidden = true; return; }
   if (full) {
     const st = state(it);
-    info.innerHTML = `<p class="cid">CONTENITORE ${esc(cur)}</p>
+    info.innerHTML = photoBlock(it) + `<p class="cid">CONTENITORE ${esc(cur)}</p>
       <h2 class="content">${esc(it.content)}</h2>
       <div class="bigdue ${st}">Scade il ${fdate(it.expiry)} · ${dueText(it)}</div>
       <div class="facts">
@@ -557,13 +655,15 @@ function renderCont() {
         <button type="button" class="sec" id="a-edit">Modifica</button>
         <button type="button" class="sec" id="a-cal">Aggiungi a Calendario</button>
         <button type="button" class="sec" id="a-print">Ristampa etichetta</button>
+        ${photoButtons(it)}
       </div>`;
   } else {
-    info.innerHTML = `<p class="cid">CONTENITORE ${esc(cur)}</p>
+    info.innerHTML = photoBlock(it) + `<p class="cid">CONTENITORE ${esc(cur)}</p>
       <h2 class="content">Vuoto</h2>
       <p class="note">${it && it.lastContent ? "Ultimo contenuto: " + esc(it.lastContent) + (it.emptiedAt ? ", svuotato il " + fstamp(it.emptiedAt) : "") : it ? "Pronto da riempire." : "Codice nuovo: verrà registrato quando lo riempi."}</p>
-      <div class="actions"><button type="button" class="sec" id="a-print">Ristampa etichetta</button></div>`;
+      <div class="actions"><button type="button" class="sec" id="a-print">Ristampa etichetta</button>${it ? photoButtons(it) : ""}${it && !it.lastContent ? '<button type="button" class="sec" id="a-del">Elimina questo codice</button>' : ""}</div>`;
   }
+  loadPhoto(it);
   const showForm = !full || editing;
   $("fill").hidden = !showForm;
   const key = cur + (editing ? "e" : "n");
@@ -584,12 +684,25 @@ $("c-info").addEventListener("click", async e => {
   if (id === "a-edit") { editing = true; $("fill").dataset.for = ""; renderCont(); $("f-content").focus(); }
   if (id === "a-cal") showCal("add", it);
   if (id === "a-print") makeLabels([cur], false);
+  if (id === "a-photo-del") {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tocca ancora per togliere"; return; }
+    e.target.disabled = true;
+    const c = cur, p = it && it.photo && it.photo.path;
+    try { await commit(d => { if (d.containers[c]) delete d.containers[c].photo; }); if (p) dbx("rpc", "files/delete_v2", {path:p}).catch(() => {}); renderCont(); }
+    catch (err) { alertMsg("Non sono riuscito a togliere la foto: " + (err?.message || err)); renderCont(); }
+  }
+  if (id === "a-del") {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tocca ancora per eliminarlo"; return; }
+    e.target.disabled = true;
+    try { await deleteCodes([cur]); location.hash = "home"; }
+    catch (err) { alertMsg("Non sono riuscito a eliminarlo: " + (err?.message || err)); renderCont(); }
+  }
   if (id === "a-empty") {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tocca ancora per svuotare"; return; }
     e.target.disabled = true;
     const prev = {...it}, c = cur;
     try {
-      await commit(d => { const old = d.containers[c] || prev; d.containers[c] = {id:c, status:"vuoto", lastContent:old.content || "", emptiedAt:Date.now(), createdAt:old.createdAt || Date.now()}; });
+      await commit(d => { const old = d.containers[c] || prev; d.containers[c] = {id:c, status:"vuoto", lastContent:old.content || "", emptiedAt:Date.now(), createdAt:old.createdAt || Date.now(), ...keep(old)}; });
       editing = false; $("fill").dataset.for = ""; renderAll(); showCal("del", prev);
     } catch (err) { alertMsg("Non sono riuscito a salvare: " + (err?.message || err)); renderCont(); }
   }
@@ -607,7 +720,7 @@ $("fill").addEventListener("submit", async e => {
   try {
     await commit(d => {
       const prev = d.containers[c] || {};
-      d.containers[c] = {id:c, status:"pieno", ...val, filledAt: wasEditing && prev.filledAt ? prev.filledAt : Date.now(), createdAt: prev.createdAt || Date.now()};
+      d.containers[c] = {id:c, status:"pieno", ...val, filledAt: wasEditing && prev.filledAt ? prev.filledAt : Date.now(), createdAt: prev.createdAt || Date.now(), ...keep(prev)};
     });
     lsSet("lastLoc", val.location);
     editing = false; $("fill").dataset.for = "";
@@ -739,7 +852,7 @@ function calFn() {
   return (x, y) => { const px = x - c.tx, py = y - c.ty; return [(cs*px + sn*py) / sx, (-sn*px + cs*py) / sy]; };
 }
 
-async function makeLabels(ids, register) {
+async function makeLabels(ids, register, fake) {
   const msg = t => { $("lab-msg").textContent = t; };
   if (!window.jspdf || !window.qrcode) { alertMsg("Le librerie per il PDF non sono ancora caricate, riprova tra un attimo."); return; }
   const lay = LAYOUTS.find(l => l.id === (document.querySelector('input[name=lay]:checked')?.value)) || LAYOUTS[0];
@@ -753,7 +866,7 @@ async function makeLabels(ids, register) {
     first = false;
     const c = slot % lay.cols, r = Math.floor(slot / lay.cols);
     const x = lay.left + c * (lay.w + lay.gx), y = lay.top + r * (lay.h + lay.gy);
-    const qr = qrcode(0, "M"); qr.addData(BASE + "#c-" + id); qr.make();
+    const qr = qrcode(0, "M"); qr.addData(fake ? BASE + "#prova" : BASE + "#c-" + id); qr.make();
     const n = qr.getModuleCount(), pd = 2;
     const size = Math.min(lay.h - pd*2, lay.w * 0.55), m = size / (n + 2);
     const qx = x + pd, qy = y + (lay.h - size) / 2;
@@ -774,17 +887,26 @@ async function makeLabels(ids, register) {
   try {
     if (register) {
       msg("Registro i codici su Dropbox…");
-      await commit(d => { for (const id of ids) if (!d.containers[id]) d.containers[id] = {id, status:"vuoto", createdAt:Date.now()}; });
+      const bt = Date.now(), s0 = Math.max(0, (parseInt($("lab-start").value, 10) || 1) - 1) % per;
+      await commit(d => { ids.forEach((id, i) => { if (!d.containers[id]) d.containers[id] = {id, status:"vuoto", createdAt:bt, batch:bt, page:Math.floor((s0 + i) / per) + 1}; }); });
       renderHome();
     }
     const url = URL.createObjectURL(doc.output("blob"));
     const a = document.createElement("a");
-    a.href = url; a.download = ids.length === 1 ? `Etichetta ${ids[0]}.pdf` : `Etichette contenitori ${ymd(new Date())}.pdf`;
+    a.href = url; a.download = fake ? `Prova di stampa.pdf` : ids.length === 1 ? `Etichetta ${ids[0]}.pdf` : `Etichette contenitori ${ymd(new Date())}.pdf`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     msg(register ? `Fatto: ${ids.length} etichette nuove registrate, PDF scaricato.` : "Etichetta scaricata.");
   } catch (err) { msg("Errore: " + (err?.message || err)); }
 }
+$("lab-test").addEventListener("click", async () => {
+  const lay = LAYOUTS.find(l => l.id === (document.querySelector('input[name=lay]:checked')?.value)) || LAYOUTS[0];
+  const n = lay.cols * lay.rows, was = $("lab-outline").checked;
+  $("lab-outline").checked = true;
+  await makeLabels(Array.from({length:n}, (_, i) => "PROVA" + String.fromCharCode(65 + (i % 26))), false, true);
+  $("lab-outline").checked = was;
+  $("lab-msg").textContent = "Foglio di prova scaricato: codici finti, non registrati. Stampalo su carta normale e sovrapponilo alle etichette.";
+});
 $("lab-reprint").addEventListener("click", async () => {
   if (!loaded) return alertMsg("Aspetta che i dati siano caricati da Dropbox.");
   const ids = Object.values(items()).filter(i => i.status !== "pieno" && !i.lastContent).map(i => i.id).sort();
