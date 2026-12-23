@@ -296,7 +296,7 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhe
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 {
-/* Contenitori v6 — versione indipendente: dati nel Dropbox dell'utente */
+/* Contenitori v7 — versione indipendente: dati nel Dropbox dell'utente */
 const APP_KEY_DEFAULT = "";                 // si può scrivere qui l'app key di Dropbox; altrimenti si chiede al primo avvio
 const BASE = location.origin + location.pathname.replace(/index\.html$/, "");
 const DATA_PATH = "/data.json";
@@ -722,7 +722,7 @@ function newIds(n) {
   return [...out];
 }
 /* taratura: la stampante produce p = R(rot)·S·d + T; disegno d = S⁻¹·R(−rot)·(p − T) */
-const CAL_DEF = {sx:95.64, sy:95.37, rot:0.42, tx:9.09, ty:4.38};   // Brother MFC-L2700DW, misurata dalla scansione del 23/12/2026
+const CAL_DEF = {sx:95.64, sy:95.37, rot:0.42, tx:7.09, ty:4.38};   // Brother MFC-L2700DW: scansione del 23/12/2026, poi +2 mm a destra dopo la prova
 const CAL_NONE = {sx:100, sy:100, rot:0, tx:0, ty:0};
 const CALK = ["sx","sy","rot","tx","ty"];
 function getCal() { try { const c = JSON.parse(lsGet("calib") || "null"); if (c && CALK.every(k => Number.isFinite(Number(c[k])))) return c; } catch(e) {} return {...CAL_DEF}; }
