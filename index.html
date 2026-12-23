@@ -307,7 +307,7 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhe
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 {
-/* Contenitori v9 — versione indipendente: dati nel Dropbox dell'utente */
+/* Contenitori v10 — versione indipendente: dati nel Dropbox dell'utente */
 const APP_KEY_DEFAULT = "";                 // si può scrivere qui l'app key di Dropbox; altrimenti si chiede al primo avvio
 const BASE = location.origin + location.pathname.replace(/index\.html$/, "");
 const DATA_PATH = "/data.json";
@@ -616,9 +616,9 @@ $("c-info").addEventListener("change", async e => {
 
 /* ---------- eliminare codici mai usati ---------- */
 const unused = it => it && it.status !== "pieno" && !it.lastContent;
-async function deleteCodes(ids) {
+async function deleteCodes(ids, evenUsed) {
   const set = new Set(ids), photos = [];
-  await commit(d => { for (const id of set) { const it = d.containers[id]; if (unused(it)) { if (it.photo) photos.push(it.photo.path); delete d.containers[id]; } } });
+  await commit(d => { for (const id of set) { const it = d.containers[id]; if (it && it.status !== "pieno" && (evenUsed || unused(it))) { if (it.photo) photos.push(it.photo.path); delete d.containers[id]; } } });
   for (const p of photos) await dbx("rpc", "files/delete_v2", {path:p}).catch(() => {});
   renderAll();
 }
@@ -687,7 +687,7 @@ function renderCont() {
     info.innerHTML = photoBlock(it) + `<p class="cid">CONTENITORE ${esc(cur)}</p>
       <h2 class="content">Vuoto</h2>
       <p class="note">${it && it.lastContent ? "Ultimo contenuto: " + esc(it.lastContent) + (it.emptiedAt ? ", svuotato il " + fstamp(it.emptiedAt) : "") : it ? "Pronto da riempire." : "Codice nuovo: verrà registrato quando lo riempi."}</p>
-      <div class="actions"><button type="button" class="sec" id="a-print">Ristampa etichetta</button>${it ? photoButtons(it) : ""}${it && !it.lastContent ? '<button type="button" class="sec" id="a-del">Elimina questo codice</button>' : ""}</div>`;
+      <div class="actions"><button type="button" class="sec" id="a-print">Ristampa etichetta</button>${it ? photoButtons(it) : ""}${it ? '<button type="button" class="sec" id="a-del">Elimina questo codice</button>' : ""}</div>`;
   }
   loadPhoto(it);
   const showForm = !full || editing;
@@ -718,9 +718,9 @@ $("c-info").addEventListener("click", async e => {
     catch (err) { alertMsg("Non sono riuscito a togliere la foto: " + (err?.message || err)); renderCont(); }
   }
   if (id === "a-del") {
-    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Tocca ancora per eliminarlo"; return; }
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = it && it.lastContent ? "È già stato usato: tocca ancora per eliminarlo" : "Tocca ancora per eliminarlo"; return; }
     e.target.disabled = true;
-    try { await deleteCodes([cur]); location.hash = "home"; }
+    try { await deleteCodes([cur], true); location.hash = "home"; }
     catch (err) { alertMsg("Non sono riuscito a eliminarlo: " + (err?.message || err)); renderCont(); }
   }
   if (id === "a-empty") {
