@@ -159,6 +159,7 @@ nav a[aria-current]{background:#fff;color:#1f4fd1}
  </section>
 
 <style>
+.chk{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin-top:14px}.chk input{width:auto;min-height:auto}
 .layouts{display:grid;gap:8px;margin-top:6px}
 .layouts label{display:flex;gap:10px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;color:var(--ink);font-size:15px;background:var(--bg)}
 .layouts input{width:auto;min-height:auto}
@@ -174,8 +175,28 @@ nav a[aria-current]{background:#fff;color:#1f4fd1}
    </div>
    <label>Foglio A4</label>
    <div class="layouts" id="layouts"></div>
-   <div class="actions"><button id="lab-go">Genera PDF</button></div>
+   <label class="chk"><input type="checkbox" id="lab-outline"> Disegna i contorni delle etichette (prova su carta normale)</label>
+   <div class="actions">
+    <button id="lab-go">Genera PDF</button>
+    <button type="button" class="sec" id="lab-reprint">Ristampa i codici mai usati</button>
+   </div>
    <p class="note" id="lab-msg"></p>
+  </div>
+  <div class="box">
+   <h3 style="font-size:18px">Taratura stampante</h3>
+   <p class="note">Corregge scala, spostamento e inclinazione della stampa. I valori di partenza sono quelli misurati sulla Brother MFC-L2700DW dalla tua scansione. Sono salvati su questo dispositivo: se stampi da un altro, controlla anche lì.</p>
+   <div class="row3">
+    <div><label for="cal-sx">Scala orizzontale %</label><input id="cal-sx" type="number" step="0.01" inputmode="decimal"></div>
+    <div><label for="cal-sy">Scala verticale %</label><input id="cal-sy" type="number" step="0.01" inputmode="decimal"></div>
+    <div><label for="cal-rot">Rotazione °</label><input id="cal-rot" type="number" step="0.01" inputmode="decimal"></div>
+    <div><label for="cal-tx">Spostamento orizz. mm</label><input id="cal-tx" type="number" step="0.1" inputmode="decimal"></div>
+    <div><label for="cal-ty">Spostamento vert. mm</label><input id="cal-ty" type="number" step="0.1" inputmode="decimal"></div>
+   </div>
+   <p class="note">Sono i valori di come la stampante <b>sbaglia</b>: l'app disegna il PDF all'opposto, così il risultato esce dritto. Se dopo una prova le etichette escono ancora 1 mm troppo a destra, aumenta lo spostamento orizzontale di 1.</p>
+   <div class="actions">
+    <button type="button" class="sec" id="cal-def">Valori misurati</button>
+    <button type="button" class="sec" id="cal-none">Nessuna correzione</button>
+   </div>
   </div>
   <div class="box">
    <h3 style="font-size:18px">Ristampa</h3>
@@ -275,7 +296,7 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhe
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 {
-/* Contenitori v5 — versione indipendente: dati nel Dropbox dell'utente */
+/* Contenitori v6 — versione indipendente: dati nel Dropbox dell'utente */
 const APP_KEY_DEFAULT = "";                 // si può scrivere qui l'app key di Dropbox; altrimenti si chiede al primo avvio
 const BASE = location.origin + location.pathname.replace(/index\.html$/, "");
 const DATA_PATH = "/data.json";
@@ -439,7 +460,7 @@ const where = it => esc(it.location || "") + (it.shelf ? " · " + esc(it.shelf) 
 function renderAll() { renderHome(); renderCont(); if (!$("v-impostazioni").hidden) renderSettings(); }
 
 const LAYOUTS = [
-  {id:"a48", name:"48 per foglio, 45,7 × 21,2 mm (4 × 12)", cols:4, rows:12, w:45.7, h:21.2, left:9.85, top:21.3, gx:2.5, gy:0},
+  {id:"a48", name:"48 per foglio, 45,7 × 21,2 mm (4 × 12, es. Avery L6009)", cols:4, rows:12, w:45.7, h:21.2, left:9.7, top:21.4, gx:2.6, gy:0},
   {id:"a24", name:"24 per foglio, 70 × 37 mm (3 × 8)", cols:3, rows:8, w:70, h:37, left:0, top:4.5, gx:0, gy:0},
   {id:"a21", name:"21 per foglio, 63,5 × 38,1 mm (3 × 7)", cols:3, rows:7, w:63.5, h:38.1, left:7.2, top:15.15, gx:2.5, gy:0},
   {id:"a65", name:"65 per foglio, 38,1 × 21,2 mm (5 × 13), piccole", cols:5, rows:13, w:38.1, h:21.2, left:4.7, top:10.7, gx:2.5, gy:0}
@@ -700,6 +721,24 @@ function newIds(n) {
   }
   return [...out];
 }
+/* taratura: la stampante produce p = R(rot)·S·d + T; disegno d = S⁻¹·R(−rot)·(p − T) */
+const CAL_DEF = {sx:95.64, sy:95.37, rot:0.42, tx:9.09, ty:4.38};   // Brother MFC-L2700DW, misurata dalla scansione del 23/12/2026
+const CAL_NONE = {sx:100, sy:100, rot:0, tx:0, ty:0};
+const CALK = ["sx","sy","rot","tx","ty"];
+function getCal() { try { const c = JSON.parse(lsGet("calib") || "null"); if (c && CALK.every(k => Number.isFinite(Number(c[k])))) return c; } catch(e) {} return {...CAL_DEF}; }
+function showCal2(c) { for (const k of CALK) $("cal-"+k).value = c[k]; }
+function readCal() { const c = {}; for (const k of CALK) { const v = parseFloat(String($("cal-"+k).value).replace(",", ".")); c[k] = Number.isFinite(v) ? v : CAL_NONE[k]; } if (c.sx <= 50) c.sx = 100; if (c.sy <= 50) c.sy = 100; return c; }
+showCal2(getCal());
+for (const k of CALK) $("cal-"+k).addEventListener("input", () => lsSet("calib", JSON.stringify(readCal())));
+$("cal-def").addEventListener("click", () => { showCal2(CAL_DEF); lsSet("calib", JSON.stringify(CAL_DEF)); });
+$("cal-none").addEventListener("click", () => { showCal2(CAL_NONE); lsSet("calib", JSON.stringify(CAL_NONE)); });
+$("lab-outline").checked = lsGet("outline") === "1";
+$("lab-outline").addEventListener("change", e => lsSet("outline", e.target.checked ? "1" : "0"));
+function calFn() {
+  const c = readCal(), a = c.rot * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), sx = c.sx/100, sy = c.sy/100;
+  return (x, y) => { const px = x - c.tx, py = y - c.ty; return [(cs*px + sn*py) / sx, (-sn*px + cs*py) / sy]; };
+}
+
 async function makeLabels(ids, register) {
   const msg = t => { $("lab-msg").textContent = t; };
   if (!window.jspdf || !window.qrcode) { alertMsg("Le librerie per il PDF non sono ancora caricate, riprova tra un attimo."); return; }
@@ -707,6 +746,7 @@ async function makeLabels(ids, register) {
   const per = lay.cols * lay.rows;
   let slot = Math.max(0, (parseInt($("lab-start").value, 10) || 1) - 1) % per;
   const doc = new jspdf.jsPDF({unit:"mm", format:"a4"});
+  const T = calFn(), cc = readCal(), sxy = Math.sqrt(cc.sx * cc.sy) / 100, outline = $("lab-outline").checked;
   let first = true;
   for (const id of ids) {
     if (slot === 0 && !first) doc.addPage();
@@ -717,12 +757,18 @@ async function makeLabels(ids, register) {
     const n = qr.getModuleCount(), pd = 2;
     const size = Math.min(lay.h - pd*2, lay.w * 0.55), m = size / (n + 2);
     const qx = x + pd, qy = y + (lay.h - size) / 2;
+    const ms = m / sxy;
+    if (outline) {
+      doc.setDrawColor(150); doc.setLineWidth(0.15);
+      const cr = [[x,y],[x+lay.w,y],[x+lay.w,y+lay.h],[x,y+lay.h]].map(([a,b]) => T(a,b));
+      for (let q = 0; q < 4; q++) doc.line(...cr[q], ...cr[(q+1)%4]);
+    }
     doc.setFillColor(0,0,0);
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.isDark(i,j)) doc.rect(qx + (j+1)*m, qy + (i+1)*m, m + 0.01, m + 0.01, "F");
-    const tx = qx + size + 2, tw = x + lay.w - tx - pd;
-    doc.setFont("helvetica","bold"); doc.setFontSize(Math.min(18, tw / (doc.getStringUnitWidth(id) * 0.3528)));
-    doc.text(id, tx, y + lay.h/2 + 1);
-    if (lay.h > 30) { doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.text("Contenitore", tx, y + lay.h/2 - 6); }
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.isDark(i,j)) { const [ax, ay] = T(qx + (j+1)*m, qy + (i+1)*m); doc.rect(ax, ay, ms + 0.01, ms + 0.01, "F"); }
+    const tx = qx + size + 2, tw = x + lay.w - tx - pd - 0.6;
+    doc.setFont("helvetica","bold"); doc.setFontSize(Math.min(18, tw / (doc.getStringUnitWidth(id) * 0.3528)) / sxy);
+    doc.text(id, ...T(tx, y + lay.h/2 + 1.6));
+    if (lay.h > 30) { doc.setFont("helvetica","normal"); doc.setFontSize(7 / sxy); doc.text("Contenitore", ...T(tx, y + lay.h/2 - 6)); }
     slot = (slot + 1) % per;
   }
   try {
@@ -739,6 +785,13 @@ async function makeLabels(ids, register) {
     msg(register ? `Fatto: ${ids.length} etichette nuove registrate, PDF scaricato.` : "Etichetta scaricata.");
   } catch (err) { msg("Errore: " + (err?.message || err)); }
 }
+$("lab-reprint").addEventListener("click", async () => {
+  if (!loaded) return alertMsg("Aspetta che i dati siano caricati da Dropbox.");
+  const ids = Object.values(items()).filter(i => i.status !== "pieno" && !i.lastContent).map(i => i.id).sort();
+  if (!ids.length) { $("lab-msg").textContent = "Non ci sono codici mai usati da ristampare."; return; }
+  await makeLabels(ids, false);
+  $("lab-msg").textContent = `Ristampati ${ids.length} codici mai usati.`;
+});
 $("lab-go").addEventListener("click", async () => {
   if (!loaded) return alertMsg("Aspetta che i dati siano caricati da Dropbox.");
   const n = Math.min(240, Math.max(1, parseInt($("lab-n").value, 10) || 0));
